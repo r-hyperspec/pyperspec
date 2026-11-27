@@ -1,282 +1,341 @@
 #!/usr/bin/env python3
-"""
-Generate example plots for visualization documentation.
-Run this script to create figures that will be embedded in the docs.
+"""Generate the visualization guide's figures.
+
+From the repository root, run::
+
+    MPLBACKEND=Agg uv run python docs/examples/generate_visualization_examples.py
 """
 
+from itertools import product
+from pathlib import Path
+
+import matplotlib.pyplot as plt
+from matplotlib.axes import Axes
+from matplotlib.figure import Figure
+from matplotlib.patches import FancyArrowPatch
 import numpy as np
 import pandas as pd
-import matplotlib.pyplot as plt
-import sys
-import os
 
-# Add the pyspc module to path (assuming this script is run from docs directory)
-sys.path.insert(0, os.path.join(os.path.dirname(__file__), ".."))
+from pyspc import SpectraFrame
 
-try:
-    import pyspc
-except ImportError:
-    print(
-        "Could not import pyspc. Make sure the package is installed or run from "
-        "the correct directory."
-    )
-    sys.exit(1)
-
-# Set matplotlib style for consistent plots
-plt.style.use("default")
-plt.rcParams["figure.dpi"] = 100
-plt.rcParams["savefig.dpi"] = 150
-plt.rcParams["font.size"] = 10
+OUTPUT_DIR = Path(__file__).resolve().parents[1] / "img"
+PALETTE = {"Control": "#0072B2", "Treated": "#D55E00"}
 
 
-def generate_sample_data():
-    """Generate realistic spectral data for examples."""
-    # Wavelength range (e.g., Raman spectroscopy)
-    wl = np.linspace(400, 1800, 300)
-    n_spectra = 12
-
-    # Create realistic spectral profiles with peaks
-    base_spectrum = np.exp(-(((wl - 1000) / 200) ** 2)) + 0.5 * np.exp(
-        -(((wl - 800) / 150) ** 2)
-    )
-    noise_level = 0.1
-
-    spectra = []
-    for i in range(n_spectra):
-        # Add variation and noise
-        variation = 1 + 0.3 * np.sin(i * 0.5) + 0.2 * np.random.randn()
-        noise = noise_level * np.random.randn(len(wl))
-        spectrum = variation * base_spectrum + noise
-        spectra.append(spectrum)
-
-    spectra = np.array(spectra)
-
-    # Create metadata
+def generate_sample_data() -> SpectraFrame:
+    """Make balanced synthetic spectra with a reproducible random seed."""
+    rng = np.random.default_rng(42)
+    wl = np.linspace(400, 1800, 701)
     metadata = pd.DataFrame(
-        {
-            "sample": [f"S{i:02d}" for i in range(n_spectra)],
-            "group": ["A", "B", "C"] * 4,
-            "condition": ["control", "treated"] * 6,
-            "intensity": np.random.uniform(0.5, 2.0, n_spectra),
-            "concentration": [1, 2, 3, 4] * 3,
-        }
+        product(
+            ["Day 1", "Day 2"],
+            ["A", "B", "C"],
+            ["Control", "Treated"],
+            [1, 2, 3],
+            range(3),
+        ),
+        columns=["batch", "group", "condition", "concentration", "replicate"],
     )
-
-    return pyspc.SpectraFrame(spectra, wl=wl, data=metadata)
-
-
-def create_basic_plot():
-    """Create basic plotting example."""
-    # Simple data for basic plot
-    wl = np.linspace(400, 800, 200)
     spectra = []
-    for i in range(5):
-        base = np.exp(-(((wl - 600) / 100) ** 2))
-        noise = 0.05 * np.random.randn(len(wl))
-        spectra.append(base + noise)
-
-    sf = pyspc.SpectraFrame(np.array(spectra), wl=wl)
-
-    fig, axs = sf.plot()
-    axs[0, 0].set_xlabel("Wavelength (nm)")
-    axs[0, 0].set_ylabel("Intensity")
-    axs[0, 0].set_title("Basic Spectral Plot")
-    plt.tight_layout()
-
-    plt.savefig("docs/img/basic_plot.png", bbox_inches="tight")
-    plt.close()
-    print("Generated: basic_plot.png")
-
-
-def create_faceted_plot():
-    """Create faceted plotting example."""
-    sf = generate_sample_data()
-
-    fig, axs = sf.plot(rows="condition", columns="group")
-    fig.suptitle("Faceted Plot: Condition × Group", y=0.98, fontsize=14)
-
-    # Add axis labels
-    for ax in axs.flat:
-        ax.set_xlabel("Wavenumber (cm⁻¹)")
-        ax.set_ylabel("Intensity")
-
-    plt.tight_layout()
-    plt.subplots_adjust(top=0.92)
-
-    plt.savefig("docs/img/faceted_plot.png", bbox_inches="tight")
-    plt.close()
-    print("Generated: faceted_plot.png")
-
-
-def create_color_grouping_plot():
-    """Create color grouping example."""
-    sf = generate_sample_data()
-
-    fig, axs = sf.plot(colors="group", palette="Set1")
-    axs[0, 0].set_xlabel("Wavenumber (cm⁻¹)")
-    axs[0, 0].set_ylabel("Intensity")
-    axs[0, 0].set_title("Color Grouping by Sample Group")
-    plt.tight_layout()
-
-    plt.savefig("docs/img/color_grouping.png", bbox_inches="tight")
-    plt.close()
-    print("Generated: color_grouping.png")
-
-
-def create_palette_comparison():
-    """Create palette comparison example."""
-    sf = generate_sample_data()
-
-    fig, axes = plt.subplots(1, 3, figsize=(15, 4))
-
-    # Default palette
-    fig1, axs1 = sf.plot(colors="group")
-    # Extract the plot from axs1 and put it in axes[0]
-    for line in axs1[0, 0].get_lines():
-        axes[0].plot(
-            line.get_xdata(), line.get_ydata(), color=line.get_color(), alpha=0.8
+    for batch, group, condition, concentration, _ in metadata.itertuples(
+        index=False, name=None
+    ):
+        shift = {"A": 0, "B": 12, "C": -12}[group]
+        gain = (1 + 0.12 * concentration) * rng.lognormal(
+            mean=-0.5 * 0.22**2, sigma=0.22
         )
-    axes[0].set_title("Default Palette")
-    axes[0].set_xlabel("Wavenumber (cm⁻¹)")
-    axes[0].set_ylabel("Intensity")
-    plt.close(fig1)
-
-    # Viridis palette
-    fig2, axs2 = sf.plot(colors="concentration", palette="viridis")
-    for line in axs2[0, 0].get_lines():
-        axes[1].plot(
-            line.get_xdata(), line.get_ydata(), color=line.get_color(), alpha=0.8
+        treated = condition == "Treated"
+        signal = (
+            0.7 * np.exp(-0.5 * ((wl - 620 - shift) / 25) ** 2)
+            + (0.9 + 0.35 * treated) * np.exp(-0.5 * ((wl - 1000 - shift) / 38) ** 2)
+            + (0.65 - 0.15 * treated) * np.exp(-0.5 * ((wl - 1580 - shift) / 42) ** 2)
         )
-    axes[1].set_title("Viridis Palette")
-    axes[1].set_xlabel("Wavenumber (cm⁻¹)")
-    plt.close(fig2)
-
-    # Custom colors
-    custom_colors = ["#FF6B6B", "#4ECDC4", "#45B7D1", "#96CEB4"]
-    fig3, axs3 = sf.plot(colors="concentration", palette=custom_colors)
-    for line in axs3[0, 0].get_lines():
-        axes[2].plot(
-            line.get_xdata(), line.get_ydata(), color=line.get_color(), alpha=0.8
-        )
-    axes[2].set_title("Custom Colors")
-    axes[2].set_xlabel("Wavenumber (cm⁻¹)")
-    plt.close(fig3)
-
-    plt.tight_layout()
-    plt.savefig("docs/img/palette_comparison.png", bbox_inches="tight")
-    plt.close()
-    print("Generated: palette_comparison.png")
+        baseline = 0.04 + 0.025 * (batch == "Day 2") + 0.00002 * (wl - 400)
+        spectra.append(gain * signal + baseline + rng.normal(0, 0.02, len(wl)))
+    metadata["group"] = pd.Categorical(metadata["group"], categories=["A", "B", "C"])
+    metadata["condition"] = pd.Categorical(
+        metadata["condition"], categories=["Control", "Treated"]
+    )
+    metadata.index = pd.Index(
+        [f"S{i:03d}" for i in range(len(metadata))], name="sample"
+    )
+    return SpectraFrame(np.array(spectra), wl=wl, data=metadata)
 
 
-def create_customization_plot1():
-    """Create a plot with customizations."""
-    sf = generate_sample_data()
-    fig, axs = sf.plot(colors="sample", alpha=0.7, linewidth=2, linestyle="--")
-    fig.suptitle("Customize line properties", fontsize=14, y=0.98)
-
-    plt.savefig("docs/img/customization_plot1.png", bbox_inches="tight")
-    plt.close()
-    print("Generated: customization_plot1.png")
-
-
-def create_customization_plot2():
-    """Create a plot with customizations."""
-    sf = generate_sample_data()
-    fig, axs = sf.plot(columns="group", sharex=False, sharey=True)
-    fig.suptitle("Control subplot sharing", fontsize=14, y=0.98)
-
-    plt.savefig("docs/img/customization_plot2.png", bbox_inches="tight")
-    plt.close()
-    print("Generated: customization_plot2.png")
-
-
-def create_customization_plot3():
-    """Create a plot with customizations."""
-    sf = generate_sample_data()
-    fig, axs = sf.plot(colors="sample", legend=False)
-    fig.suptitle("Hide legend", fontsize=14, y=0.98)
-
-    plt.savefig("docs/img/customization_plot3.png", bbox_inches="tight")
-    plt.close()
-    print("Generated: customization_plot3.png")
-
-
-def create_existing_figure_plot():
-    """Create a plot using an existing figure."""
-    sf = generate_sample_data()
-
-    fig, _ = plt.subplots(1, 3, figsize=(10, 8), layout="tight")
-    fig, axs = sf.plot(columns="group", fig=fig)
-    fig.suptitle("Plot into an existing matplotlib figure")
-
-    plt.savefig("docs/img/existing_figure_plot.png", bbox_inches="tight")
-    plt.close()
-    print("Generated: existing_figure_plot.png")
-
-
-def create_combined_sf_plot():
-    """Create a combined plot with multiple SpectraFrames."""
-    sf1 = generate_sample_data()
-    sf2 = sf1.copy()
-
-    # Modify second SpectraFrame to have different metadata
-    sf2.wl = sf2.wl - 300
-
-    fig, axs = sf1.plot(columns="group", colors="condition")
-    fig, axs = sf2.plot(columns="group", colors="condition", fig=fig)
-    fig.suptitle("Combined SpectraFrames Plot")
-
-    plt.savefig("docs/img/combined_sf_plot.png", bbox_inches="tight")
-    plt.close()
-    print("Generated: combined_sf_plot.png")
-
-
-def create_combined_plot():
-    """Create a comprehensive example combining all features."""
-    sf = generate_sample_data()
-
-    fig, axs = sf.plot(
-        columns="group",
-        colors="condition",
-        palette=["#2E86AB", "#A23B72"],
-        alpha=0.8,
+def plot_showcase(sf: SpectraFrame) -> tuple[Figure, np.ndarray]:
+    """Draw the guide's opening example before adding explanatory callouts."""
+    fig, axes = sf.query("group != 'C'").plot_mean_sd(
+        row="batch",
+        col="group",
+        hue="condition",
+        palette={"Control": "#0072B2", "Treated": "#D55E00"},
+        hue_styles={"Control": {"linestyle": "--"}, "Treated": {"linewidth": 2.5}},
         linewidth=1.5,
+        fill_kws={"alpha": 0.2},
+        title_formatter=lambda row_value, col_value: f"{row_value} / Group {col_value}",
+        x_breaks=[(1100, 1450)],
+        x_breaks_gap=50,
+        xtick_major=200,
+        xtick_minor=50,
+        legend=True,
+    )
+    fig.set_size_inches(10, 5.5)
+    fig.supxlabel(r"Wavenumber / $cm^{-1}$")
+    fig.supylabel("Intensity (a.u.)")
+    return fig, axes
+
+
+def annotate_showcase(fig: Figure, axes: np.ndarray) -> None:
+    """Add documentation-only callouts in figure coordinates around the grid."""
+    accent = "#6941A5"
+    fig.set_size_inches(14, 9)
+    fig.get_layout_engine().set(rect=(0.21, 0.22, 0.56, 0.56))
+    fig.supxlabel(r"Wavenumber / $cm^{-1}$", x=0.46, y=0.17, fontsize=12)
+    fig.supylabel("Intensity (a.u.)", x=0.17, y=0.61, fontsize=12)
+    fig.text(
+        0.025,
+        0.95,
+        "A SpectraFrame plot, explained",
+        fontsize=24,
+        weight="bold",
+        color="#182B43",
+    )
+    fig.text(
+        0.025,
+        0.905,
+        "Mean spectra and variability, split by metadata",
+        fontsize=14,
+        color="#536174",
+    )
+    fig.canvas.draw()
+    # Freeze the measured layout so callouts do not affect subsequent saves.
+    fig.set_layout_engine("none")
+    fig.legends[0].set_loc("upper left")
+    fig.legends[0].set_bbox_to_anchor((0.79, 0.64), transform=fig.transFigure)
+    fig.canvas.draw()
+
+    def point(ax: Axes, x: float, y: float) -> tuple[float, float]:
+        return tuple(
+            fig.transFigure.inverted().transform(ax.transData.transform((x, y)))
+        )
+
+    def callout(
+        x: float,
+        y: float,
+        title: str,
+        detail: str,
+        start: tuple[float, float],
+        target: tuple[float, float],
+    ) -> None:
+        fig.text(
+            x, y, title, color=accent, fontsize=12.5, weight="bold", family="monospace"
+        )
+        fig.text(
+            x,
+            y - 0.027,
+            detail,
+            color="#344054",
+            fontsize=11.5,
+            va="top",
+            linespacing=1.4,
+        )
+        fig.add_artist(
+            FancyArrowPatch(
+                start,
+                target,
+                transform=fig.transFigure,
+                arrowstyle="-|>",
+                connectionstyle="arc3,rad=0.12",
+                mutation_scale=11,
+                color=accent,
+                linewidth=1.15,
+                clip_on=False,
+            )
+        )
+
+    top_left, top_right = axes[0]
+    bottom_left, bottom_right = axes[1]
+    title_box = top_right.title.get_window_extent().transformed(
+        fig.transFigure.inverted()
+    )
+    legend_box = (
+        fig.legends[0].get_window_extent().transformed(fig.transFigure.inverted())
+    )
+    left_box = top_left.get_position()
+    ribbon = top_left.collections[-1].get_paths()[0].vertices
+    ribbon_top = ribbon[ribbon[:, 0] == 1000, 1].max()
+    control = top_right.lines[0]
+    style_y = np.interp(1592, control.get_xdata(), control.get_ydata())
+    callout(
+        0.025,
+        0.75,
+        'row="batch"',
+        '+ col="group"\nSplit metadata into panels.',
+        (0.185, 0.70),
+        (left_box.x0 - 0.005, left_box.y0 + left_box.height / 2),
+    )
+    callout(
+        0.34,
+        0.855,
+        "title_formatter",
+        "Write each panel's title.",
+        (0.51, 0.82),
+        (title_box.x0 + title_box.width / 2, title_box.y1 + 0.005),
+    )
+    callout(
+        0.025,
+        0.53,
+        "plot_mean_sd",
+        "Mean line + SD ribbon.\nGroups follow row,\ncol and hue.",
+        (0.19, 0.49),
+        point(top_left, 1000, ribbon_top),
+    )
+    callout(
+        0.79,
+        0.75,
+        "hue + palette",
+        "Color by condition.\nlegend=True: one guide\noutside the grid.",
+        (0.86, 0.66),
+        (legend_box.x0 + legend_box.width / 2, legend_box.y1),
+    )
+    callout(
+        0.79,
+        0.40,
+        "hue_styles",
+        "Widths and dashes\ncan differ by group.",
+        (0.79, 0.35),
+        point(top_right, 1592, style_y),
+    )
+    callout(
+        0.27,
+        0.085,
+        "x_breaks + x_breaks_gap",
+        "Omit a range; choose its displayed gap.",
+        (0.29, 0.13),
+        point(bottom_left, 1275, bottom_left.get_ylim()[0]),
+    )
+    callout(
+        0.64,
+        0.085,
+        "xtick_major / xtick_minor",
+        "Place ticks in original x units.",
+        (0.72, 0.13),
+        point(bottom_right, 600, bottom_right.get_ylim()[0]),
     )
 
-    fig.suptitle("Combined Features: Facets + Colors", fontsize=14, y=0.98)
 
-    # Customize each subplot
-    for i, ax in enumerate(axs.flat):
-        ax.set_xlabel("Wavenumber (cm⁻¹)")
-        if i == 0:
-            ax.set_ylabel("Intensity")
-        ax.grid(True, alpha=0.3)
+def plot_categorical_hue(sf: SpectraFrame) -> Figure:
+    """Color raw spectra by a categorical metadata column."""
+    sample = sf.query("batch == 'Day 1' and group == 'A'")
+    fig, ax = sample.plot(hue="condition", palette=PALETTE, linewidth=1, alpha=0.6)
+    ax.set(xlabel=r"Wavenumber / $cm^{-1}$", ylabel="Intensity (a.u.)")
+    return fig
 
-    plt.tight_layout()
-    plt.subplots_adjust(top=0.88)
 
-    plt.savefig("docs/img/combined_features.png", bbox_inches="tight")
-    plt.close()
-    print("Generated: combined_features.png")
+def plot_continuous_hue(sf: SpectraFrame) -> Figure:
+    """Show numeric hue and its colorbar."""
+    sample = sf.query("batch == 'Day 1' and group == 'A' and condition == 'Treated'")
+    fig, ax = sample.plot(hue="concentration", palette="viridis", linewidth=1.2)
+    ax.set(xlabel=r"Wavenumber / $cm^{-1}$", ylabel="Intensity (a.u.)")
+    return fig
+
+
+def plot_facets(sf: SpectraFrame) -> Figure:
+    """Keep common hue colors across a rectangular grid of raw spectra."""
+    fig, axes = sf.plot(
+        row="batch",
+        col="group",
+        hue="condition",
+        linewidth=0.8,
+        alpha=0.4,
+        sharex=True,
+        sharey=True,
+    )
+    fig.set_size_inches(10, 4.8)
+    fig.supxlabel(r"Wavenumber / $cm^{-1}$")
+    fig.supylabel("Intensity (a.u.)")
+    return fig
+
+
+def plot_wrapped_facets(sf: SpectraFrame) -> Figure:
+    """Wrap three group summaries into two columns."""
+    fig, axes = sf.plot_mean_sd(
+        col="group",
+        col_wrap=2,
+        hue="condition",
+        title_formatter=lambda row_value, col_value: f"Group {col_value}",
+    )
+    fig.set_size_inches(8, 5.5)
+    fig.supxlabel(r"Wavenumber / $cm^{-1}$")
+    fig.supylabel("Intensity (a.u.)")
+    return fig
+
+
+def plot_mean_sd(sf: SpectraFrame) -> Figure:
+    """Draw the mean and one standard deviation per treatment."""
+    sample = sf.query("batch == 'Day 1' and group == 'A'")
+    fig, ax = sample.plot_mean_sd(hue="condition", ddof=0)
+    ax.set(xlabel=r"Wavenumber / $cm^{-1}$", ylabel="Intensity (a.u.)")
+    return fig
+
+
+def plot_quantiles(sf: SpectraFrame) -> Figure:
+    """Draw the median and interquartile band per treatment."""
+    sample = sf.query("batch == 'Day 1' and group == 'A'")
+    fig, ax = sample.plot_quantiles(hue="condition", q=(0.25, 0.5, 0.75))
+    ax.set(xlabel=r"Wavenumber / $cm^{-1}$", ylabel="Intensity (a.u.)")
+    return fig
+
+
+def save_figure(fig: Figure, name: str, *, svg: bool = False) -> None:
+    """Write each figure beside the guide's other image assets."""
+    fig.savefig(
+        OUTPUT_DIR / f"visualization-{name}.png", bbox_inches="tight", pad_inches=0.15
+    )
+    if svg:
+        fig.savefig(
+            OUTPUT_DIR / f"visualization-{name}.svg",
+            bbox_inches="tight",
+            pad_inches=0.15,
+            metadata={"Date": None},
+        )
+    plt.close(fig)
+    print(f"Generated visualization-{name}")
+
+
+def main() -> None:
+    """Regenerate every figure referenced by the visualization guide."""
+    OUTPUT_DIR.mkdir(parents=True, exist_ok=True)
+    # Use local plotting defaults and stable SVG IDs without changing import-time state.
+    with plt.style.context("default"), plt.rc_context(
+        {
+            "figure.figsize": (7.5, 3.5),
+            "figure.constrained_layout.use": True,
+            "figure.dpi": 100,
+            "savefig.dpi": 160,
+            "font.size": 10,
+            "axes.spines.top": False,
+            "axes.spines.right": False,
+            "svg.fonttype": "none",
+            "svg.hashsalt": "pyspc-visualization",
+        }
+    ):
+        sf = generate_sample_data()
+        fig, axes = plot_showcase(sf)
+        annotate_showcase(fig, axes)
+        save_figure(fig, "showcase", svg=True)
+        examples = (
+            ("categorical-hue", plot_categorical_hue),
+            ("continuous-hue", plot_continuous_hue),
+            ("facets", plot_facets),
+            ("wrapped-facets", plot_wrapped_facets),
+            ("mean-sd", plot_mean_sd),
+            ("quantiles", plot_quantiles),
+        )
+        for name, draw in examples:
+            fig = draw(sf)
+            save_figure(fig, name)
 
 
 if __name__ == "__main__":
-    print("Generating visualization examples...")
-
-    # Create output directory if it doesn't exist
-    os.makedirs("docs/img", exist_ok=True)
-
-    # Generate all example plots
-    create_basic_plot()
-    create_faceted_plot()
-    create_color_grouping_plot()
-    create_palette_comparison()
-    create_customization_plot1()
-    create_customization_plot2()
-    create_customization_plot3()
-    create_existing_figure_plot()
-    create_combined_sf_plot()
-    create_combined_plot()
-
-    print("\nAll visualization examples generated successfully!")
-    print("Images saved to docs/img/")
+    main()
