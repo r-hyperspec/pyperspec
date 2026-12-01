@@ -1,0 +1,3 @@
+# Plotting Module
+
+::: pyspc.plotting

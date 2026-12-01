@@ -9,12 +9,12 @@ import numpy as np
 import pandas as pd
 import scipy
 import pybaselines
-import matplotlib.pyplot as plt
-from matplotlib.colors import rgb2hex
-from matplotlib.lines import Line2D
+from matplotlib.axes import Axes
+from matplotlib.figure import Figure
 
 from .baselines import rubberband
 from .peaks import around_max_peak_fit
+from .plotting import plot_spectra
 
 __all__ = ["SpectraFrame"]
 
@@ -2033,131 +2033,318 @@ class SpectraFrame:
 
     # ----------------------------------------------------------------------
     # Plotting
-    def _parse_string_or_vector_param(self, param: Union[str, ArrayLike]) -> pd.Series:
-        if isinstance(param, str) and (param == "index"):
-            return pd.Series(self.data.index)
-
-        if isinstance(param, str) and (param in self.data.columns):
+    def _resolve_plot_param(self, param: str | ArrayLike | None) -> pd.Series | None:
+        """Resolve a metadata column, index, or positional vector for plotting."""
+        if param is None:
+            return None
+        if isinstance(param, str):
+            if param == "index":
+                return pd.Series(self.data.index, name=self.data.index.name)
+            if param not in self.data.columns:
+                raise KeyError(f"Unknown metadata column: {param!r}.")
             return self.data[param]
 
-        if len(param) == self.nspc:
-            return pd.Series(param, index=self.data.index)
-
-        raise TypeError(
-            "Invalid parameter. It must be either 'index' or data column name, or "
-            "array-like (i.e. np.array, list) of lenght equal to number of spectra."
-        )
-
-    def _prepare_plot_param(self, param: Union[None, str, ArrayLike]) -> pd.Series:
-        if param is None:
-            param = pd.Series(
-                ["dummy"] * self.nspc, index=self.data.index, dtype="category"
-            )
-        else:
-            param = self._parse_string_or_vector_param(param)
-
-        param = (
-            param.astype("category")
-            .cat.add_categories("NA")
-            .fillna("NA")
-            .cat.remove_unused_categories()
-        )
-
-        return param
+        # Ignore vector indices while retaining names and categorical dtypes.
+        if np.ndim(param) != 1:
+            raise ValueError("Plot membership and hue must be 1D vectors.")
+        if len(param) != self.nspc:
+            raise ValueError(f"Plot membership and hue must have length {self.nspc}.")
+        return pd.Series(param).reset_index(drop=True)
 
     def plot(
         self,
-        rows=None,
-        columns=None,
-        colors=None,
-        palette: Union[list[str], str, None] = None,
-        fig=None,
+        *,
+        row: str | ArrayLike | None = None,
+        col: str | ArrayLike | None = None,
+        hue: str | ArrayLike | None = None,
         **kwargs: Any,
-    ):
-        # Split **kwargs
-        # TODO: Either add different kw params like https://matplotlib.org/stable/api/_as_gen/matplotlib.pyplot.subplots.html
-        # or infer from the name of kwarg where to put it.
-        show_legend = kwargs.get("legend", colors is not None)
-        sharex = kwargs.get("sharex", True)
-        sharey = kwargs.get("sharey", True)
+    ) -> tuple[Figure, Axes | np.ndarray]:
+        """Plot spectra using metadata names or positional grouping vectors.
 
-        # Convert to series all 'string or vector' params
-        rows_series = self._prepare_plot_param(rows)
-        cols_series = self._prepare_plot_param(columns)
-        colorby_series = self._prepare_plot_param(colors)
+        Parameters
+        ----------
+        row, col, hue : str or array-like, optional
+            Metadata column names, "index" for the metadata index, or vectors
+            containing one value per spectrum. Vector indices are ignored;
+            names and categorical order are retained. Row and column values
+            select facets. Numeric hue is continuous by default; use
+            color_type="discrete" for numeric categories.
+        **kwargs
+            Additional arguments to :func:`pyspc.plotting.plot_spectra`, including
+            palette, col_wrap, bands, title_formatter, x_breaks, tick spacing,
+            and a supplied single ax. Spectral values and coordinates always
+            come from this frame's spc and wl arrays.
 
-        nrows = len(rows_series.cat.categories)
-        ncols = len(cols_series.cat.categories)
-        ncolors = len(colorby_series.cat.categories)
+        Returns
+        -------
+        fig : matplotlib.figure.Figure
+            Figure containing the spectra and any hue colorbar.
+        ax : matplotlib.axes.Axes or numpy.ndarray of Axes
+            One axis without faceting; a 2D axes array when row or col is given.
+            Matches the return value of plot_spectra.
 
-        # Prepare colors
-        if palette is None:
-            palette = plt.rcParams["axes.prop_cycle"].by_key()["color"]
-            if ncolors > len(palette):
-                palette = "viridis"
+        Examples
+        --------
+        >>> import matplotlib.pyplot as plt
+        >>> sf = SpectraFrame(
+        ...     [[1, 2], [3, 4]], wl=[400, 600],
+        ...     data=pd.DataFrame({"group": ["A", "B"]})
+        ... )
+        >>> fig, axes = sf.plot(col="group", hue="group")
+        >>> axes.shape
+        (1, 2)
+        >>> plt.close(fig)
+        """
+        return plot_spectra(
+            self.spc,
+            x=self.wl,
+            row=self._resolve_plot_param(row),
+            col=self._resolve_plot_param(col),
+            hue=self._resolve_plot_param(hue),
+            **kwargs,
+        )
 
-        if isinstance(palette, str):
-            palette = [
-                rgb2hex(plt.get_cmap(palette, ncolors)(i)) for i in range(ncolors)
-            ]
-        assert isinstance(palette, list)
-        if len(palette) == 0:
-            raise ValueError("Palette must contain at least one color.")
+    def plot_aggregate_with_ribbon(
+        self,
+        aggregate: Callable[[np.ndarray], np.ndarray],
+        *,
+        groupby: str | list[str] | None = None,
+        row: str | ArrayLike | None = None,
+        col: str | ArrayLike | None = None,
+        hue: str | ArrayLike | None = None,
+        **kwargs: Any,
+    ) -> tuple[Figure, Axes | np.ndarray]:
+        """Plot a custom aggregate as a central line with a shaded ribbon.
 
-        color_categories = list(colorby_series.cat.categories)
-        category_colors = [palette[i % len(palette)] for i in range(ncolors)]
-        cmap = dict(zip(color_categories, category_colors))
-        cmap.update({"NA": "gray"})
-        colors_series = colorby_series.map(cmap).astype(str)
+        Parameters
+        ----------
+        aggregate : callable
+            Called once per group with a spectral array of shape
+            (n_group_spectra, n_wavelengths). Must return an array of shape
+            (3, n_wavelengths), containing absolute lower bounds, central
+            values, and absolute upper bounds, in that order. For example,
+            these can be minimum, mean, and maximum intensities.
+        groupby : str or list of str, optional
+            Extra metadata columns to group by, alongside row, col, and hue.
+            Only observed combinations are summarized; missing groups are
+            retained. Without grouping, summarize all spectra. Summaries
+            follow first-observation order.
+        row, col, hue : str or array-like, optional
+            Plot roles, resolved as in :meth:`plot`: metadata column names,
+            "index", or positional vectors. All supplied roles also define
+            groups, including numeric hue. Names and categorical order are
+            retained.
+        **kwargs
+            Arguments forwarded to :func:`pyspc.plotting.plot_spectra`, including
+            linewidth, linestyle, palette, legend, and fill_kws. Colors supplied
+            per spectrum must match the number of summaries. ymin and ymax
+            come from aggregate and cannot be supplied separately.
 
-        # Get the figure and the axes for plot
-        if fig is None:
-            fig, axs = plt.subplots(
-                nrows,
-                ncols,
-                squeeze=False,
-                sharex=sharex,
-                sharey=sharey,
-                layout="tight",
+        Returns
+        -------
+        fig : matplotlib.figure.Figure
+            Figure containing the summary spectra and any hue colorbar.
+        ax : matplotlib.axes.Axes or numpy.ndarray of Axes
+            One axis without facets, or a 2D facet grid, as in plot_spectra.
+
+        Examples
+        --------
+        >>> import matplotlib.pyplot as plt
+        >>> sf = SpectraFrame([[1, 2], [3, 4]], wl=[400, 600])
+        >>> def mean_range(spectra):
+        ...     return np.stack((spectra.min(axis=0), spectra.mean(axis=0),
+        ...                      spectra.max(axis=0)))
+        >>> fig, ax = sf.plot_aggregate_with_ribbon(
+        ...     mean_range, linewidth=2, linestyle="--"
+        ... )
+        >>> ax.lines[0].get_ydata().tolist()
+        [2.0, 3.0]
+        >>> plt.close(fig)
+        """
+        if self.nspc == 0:
+            raise ValueError("Cannot aggregate an empty SpectraFrame.")
+        if "ymin" in kwargs or "ymax" in kwargs:
+            raise ValueError("Aggregation plots compute their own ymin and ymax.")
+
+        # Combine plot memberships and extra metadata columns by position.
+        roles = {
+            name: self._resolve_plot_param(value)
+            for name, value in (("row", row), ("col", col), ("hue", hue))
+        }
+        vectors = [values for values in roles.values() if values is not None]
+        vectors.extend(self.data[name] for name in self._get_groupby(groupby) or [])
+        if vectors:
+            membership = pd.concat(
+                [values.reset_index(drop=True) for values in vectors],
+                axis=1,
+                ignore_index=True,
             )
+            grouped = membership.groupby(
+                list(membership.columns), observed=True, dropna=False, sort=False
+            )
+            # Keep summaries in first-observation order; generic plotting orders facets.
+            groups = sorted(grouped.indices.values(), key=lambda indices: indices[0])
         else:
-            axs = np.array(fig.get_axes()).reshape((nrows, ncols))
+            groups = [np.arange(self.nspc)]
 
-        # Prepare legend lines if needed
-        legend_lines = [
-            Line2D([0], [0], color=cmap[category], lw=4)
-            for category in color_categories
-        ]
+        # Retain representative role values with their names and categorical dtypes.
+        representatives = [indices[0] for indices in groups]
+        plot_roles = {
+            name: None if values is None else values.iloc[representatives]
+            for name, values in roles.items()
+        }
+        summaries = np.stack([aggregate(self.spc[indices]) for indices in groups])
+        return plot_spectra(
+            summaries[:, 1],
+            x=self.wl,
+            ymin=summaries[:, 0],
+            ymax=summaries[:, 2],
+            **plot_roles,
+            **kwargs,
+        )
 
-        # For each combination of row and column categories
-        for i, vrow in enumerate(rows_series.cat.categories):
-            for j, vcol in enumerate(cols_series.cat.categories):
-                # Filter all spectra related to the current subplot
-                rowfilter = np.array(rows_series == vrow) & np.array(
-                    cols_series == vcol
-                )
-                if np.any(rowfilter):
-                    subdf = pd.DataFrame(self.spc[rowfilter, :], columns=self.wl)
-                    subdf.T.plot(
-                        kind="line",
-                        ax=axs[i, j],
-                        color=colors_series[rowfilter],
-                        **kwargs,
-                    )
+    def plot_mean_sd(
+        self,
+        *,
+        groupby: str | list[str] | None = None,
+        row: str | ArrayLike | None = None,
+        col: str | ArrayLike | None = None,
+        hue: str | ArrayLike | None = None,
+        ddof: int = 0,
+        ignore_na: bool = False,
+        **kwargs: Any,
+    ) -> tuple[Figure, Axes | np.ndarray]:
+        """Plot a mean spectrum and a shaded mean +/- standard-deviation band.
 
-                # Add legend if needed
-                if show_legend:
-                    axs[i, j].legend(legend_lines, colorby_series.cat.categories)
-                else:
-                    axs[i, j].legend().set_visible(False)
+        Parameters
+        ----------
+        groupby : str or list of str, optional
+            Extra metadata columns to group by, in addition to row, col, and
+            hue. Each observed combination produces one summary, computed
+            across spectra at each wavelength. Missing groups are retained;
+            unused categorical levels are omitted. Without any grouping,
+            summarize all spectra. Summaries follow first-observation order.
+        row, col, hue : str or array-like, optional
+            Plot roles, resolved as in :meth:`plot`: metadata column names,
+            "index", or positional vectors. All supplied roles also define
+            groups, including numeric hue. Category order and missing-value
+            labels follow plot_spectra.
+        ddof : int, default=0
+            Delta degrees of freedom for numpy.std: the divisor is N - ddof.
+            The default matches SpectraFrame.std.
+        ignore_na : bool, default=False
+            If True, ignore NaN intensities when computing means and standard
+            deviations. Otherwise NaNs propagate at the affected wavelengths.
+        **kwargs
+            Arguments forwarded to :func:`pyspc.plotting.plot_spectra`, including
+            palette, legend, col_wrap, title_formatter, fill_kws, and x_breaks.
+            Colors supplied per spectrum must match the number of summaries.
+            ymin and ymax are computed by this method and cannot be supplied.
 
-                # For the first rows and columns set titles
-                if (i == 0) and (columns is not None):
-                    axs[i, j].set_title(str(vcol))
-                if (j == 0) and (rows is not None):
-                    axs[i, j].set_ylabel(str(vrow))
+        Returns
+        -------
+        fig : matplotlib.figure.Figure
+            Figure containing the summary spectra and any hue colorbar.
+        ax : matplotlib.axes.Axes or numpy.ndarray of Axes
+            One axis without facets, or a 2D facet grid, as in plot_spectra.
 
-        return fig, axs
+        Examples
+        --------
+        >>> import matplotlib.pyplot as plt
+        >>> sf = SpectraFrame([[1, 2], [3, 4]], wl=[400, 600])
+        >>> fig, ax = sf.plot_mean_sd()
+        >>> ax.lines[0].get_ydata().tolist()
+        [2.0, 3.0]
+        >>> plt.close(fig)
+        """
+
+        # Reduce across spectra, leaving the wavelength dimension unchanged.
+        def aggregate(spectra: np.ndarray) -> np.ndarray:
+            mean = np.nanmean if ignore_na else np.mean
+            std = np.nanstd if ignore_na else np.std
+            center = mean(spectra, axis=0)
+            spread = std(spectra, axis=0, ddof=ddof)
+            return np.stack((center - spread, center, center + spread))
+
+        return self.plot_aggregate_with_ribbon(
+            aggregate, groupby=groupby, row=row, col=col, hue=hue, **kwargs
+        )
+
+    def plot_quantiles(
+        self,
+        *,
+        q: ArrayLike = (0.25, 0.5, 0.75),
+        groupby: str | list[str] | None = None,
+        row: str | ArrayLike | None = None,
+        col: str | ArrayLike | None = None,
+        hue: str | ArrayLike | None = None,
+        ignore_na: bool = False,
+        **kwargs: Any,
+    ) -> tuple[Figure, Axes | np.ndarray]:
+        """Plot a central quantile and a shaded band between two outer quantiles.
+
+        Parameters
+        ----------
+        q : array-like of length 3, default=(0.25, 0.5, 0.75)
+            Lower, central, and upper quantile probabilities, in nondecreasing
+            order within [0, 1]. The default draws a median line and an
+            interquartile band. Uses numpy.quantile's default linear method.
+        groupby : str or list of str, optional
+            Extra metadata columns to group by, alongside row, col, and hue.
+            Each observed combination produces one summary across spectra at
+            each wavelength. Missing groups are retained and unused categories
+            omitted. Without grouping, summarize all spectra. Summaries follow
+            first-observation order.
+        row, col, hue : str or array-like, optional
+            Plot roles, resolved as in :meth:`plot`: metadata column names,
+            "index", or positional vectors. All supplied roles also define
+            groups, including numeric hue. Category order and missing-value
+            labels follow plot_spectra.
+        ignore_na : bool, default=False
+            If True, ignore NaN intensities when computing quantiles. Otherwise
+            NaNs propagate at the affected wavelengths.
+        **kwargs
+            Arguments forwarded to :func:`pyspc.plotting.plot_spectra`, including
+            palette, legend, col_wrap, title_formatter, fill_kws, and x_breaks.
+            Colors supplied per spectrum must match the number of summaries.
+            ymin and ymax are computed by this method and cannot be supplied.
+
+        Returns
+        -------
+        fig : matplotlib.figure.Figure
+            Figure containing the summary spectra and any hue colorbar.
+        ax : matplotlib.axes.Axes or numpy.ndarray of Axes
+            One axis without facets, or a 2D facet grid, as in plot_spectra.
+
+        Examples
+        --------
+        >>> import matplotlib.pyplot as plt
+        >>> sf = SpectraFrame([[1, 2], [3, 4], [9, 10]], wl=[400, 600])
+        >>> fig, ax = sf.plot_quantiles(q=(0.1, 0.5, 0.9))
+        >>> ax.lines[0].get_ydata().tolist()
+        [3.0, 4.0]
+        >>> plt.close(fig)
+        """
+        # Validate probabilities before aggregation or figure creation.
+        q = np.asarray(q)
+        if not np.issubdtype(q.dtype, np.number) or np.iscomplexobj(q):
+            raise TypeError("q must contain real numeric probabilities.")
+        if (
+            q.shape != (3,)
+            or not np.all(np.isfinite(q))
+            or np.any((q < 0) | (q > 1))
+            or np.any(q[1:] < q[:-1])
+        ):
+            raise ValueError("q must be three ordered probabilities within [0, 1].")
+
+        # Quantiles are returned in lower, central, upper order for each group.
+        def aggregate(spectra: np.ndarray) -> np.ndarray:
+            quantile = np.nanquantile if ignore_na else np.quantile
+            return quantile(spectra, q, axis=0)
+
+        return self.plot_aggregate_with_ribbon(
+            aggregate, groupby=groupby, row=row, col=col, hue=hue, **kwargs
+        )
 
     # ----------------------------------------------------------------------
     def _to_print_dataframe(self) -> pd.DataFrame:

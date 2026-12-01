@@ -82,10 +82,10 @@ sf_custom = sf.apply(lambda x: np.log(x + 1), axis=1)
 sf.plot()
 
 # Plot by groups
-sf.plot(colors='group')
+sf.plot(hue='group')
 
 # Plot with custom layout
-sf.plot(rows='group', colors='sample_id')
+sf.plot(row='group', hue='sample_id')
 ```
 
 ## Loading Real Data

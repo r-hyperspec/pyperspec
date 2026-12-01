@@ -1,6 +1,6 @@
 [project]
 name = "pyspc"
-version = "0.6.4"
+version = "0.7.0"
 description = "Tools for Spectroscopy"
 readme = "README.md"
 requires-python = ">=3.12"

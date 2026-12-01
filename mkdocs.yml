@@ -39,6 +39,7 @@ theme:
 
 plugins:
   - search
+  - autorefs
   - exclude:
       glob:
       - plugins/*
@@ -106,6 +107,7 @@ nav:
   #   - Basic Usage: examples/basic.md
   - API Reference:
     - SpectraFrame: api-spectraframe.md
+    - Plotting: api-plotting.md
     - Peaks: api-peaks.md
     - Spikes: api-spikes.md
     - Utils: api-utils.md
