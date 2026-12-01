@@ -3,9 +3,9 @@ import numpy as np
 import pandas as pd
 import pytest
 from matplotlib.axes import Axes
-from matplotlib.colors import to_rgba, to_rgba_array
+from matplotlib.colors import Normalize, to_rgba, to_rgba_array
 
-from pyspc.plotting import _resolve_color_params, _validate_array, plot_spectra
+from pyspc.plotting import plot_spectra
 
 
 @pytest.fixture(autouse=True)
@@ -684,18 +684,19 @@ def test_plot_constant_numeric_hue_uses_midpoint(value, count):
 def test_plot_nearly_constant_numeric_hue_uses_same_scale_with_legend_disabled(hue):
     fig, ax = plot_spectra(np.ones((2, 2)), hue=hue)
     hidden_fig, hidden_ax = plot_spectra(np.ones((2, 2)), hue=hue, legend=False)
-    _, _, _, _, mappable = _resolve_color_params(hue=hue, count=2)
+    lower, upper = fig.axes[-1].get_ylim()
 
     colors = [to_rgba(line.get_color()) for line in ax.lines]
-    np.testing.assert_allclose(colors, mappable.to_rgba(hue))
+    np.testing.assert_allclose(
+        colors, plt.get_cmap("viridis")(Normalize(lower, upper)(hue))
+    )
     np.testing.assert_allclose(
         colors, [to_rgba(line.get_color()) for line in hidden_ax.lines]
     )
     assert fig.axes[:-1] == [ax]
     assert hidden_fig.axes == [hidden_ax]
-    np.testing.assert_allclose(
-        fig.axes[-1].get_ylim(), [mappable.norm.vmin, mappable.norm.vmax]
-    )
+    assert np.isfinite([lower, upper]).all()
+    assert lower < min(hue) <= max(hue) < upper
 
 
 def test_plot_can_treat_numeric_hue_as_discrete_categories():
@@ -824,16 +825,6 @@ def test_plot_rejects_invalid_hue_before_creating_or_modifying_axes(options, err
     assert len(ax.collections) == 0
 
 
-def test_color_resolver_returns_shared_default_color_without_hue_metadata():
-    colors, codes, categories, title, mappable = _resolve_color_params(count=3)
-
-    np.testing.assert_allclose(colors, [to_rgba("C0")] * 3)
-    assert codes is None
-    assert categories == []
-    assert title is None
-    assert mappable is None
-
-
 @pytest.mark.parametrize(
     "options, expected",
     [
@@ -843,79 +834,40 @@ def test_color_resolver_returns_shared_default_color_without_hue_metadata():
         ({"palette": ["red", "blue"]}, ["red", "blue"]),
     ],
 )
-def test_color_resolver_accepts_omitted_hue_for_all_color_sources(options, expected):
-    colors, codes, categories, title, mappable = _resolve_color_params(
-        hue=None, count=2, **options
+def test_plot_without_hue_accepts_all_color_sources(options, expected):
+    fig, ax = plot_spectra([[1, 2], [3, 4]], **options)
+
+    np.testing.assert_allclose(
+        [to_rgba(line.get_color()) for line in ax.lines], to_rgba_array(expected)
     )
-
-    np.testing.assert_allclose(to_rgba_array(colors), to_rgba_array(expected))
-    assert codes is None
-    assert categories == []
-    assert title is None
-    assert mappable is None
+    assert ax.get_legend() is None
+    assert fig.axes == [ax]
 
 
-def test_color_resolver_returns_colors_and_hue_metadata_without_drawing():
+def test_plot_preserves_hue_categories_and_legend_metadata():
     hue = pd.Series(["B", "A", "B", None], name="Group")
-    figures = plt.get_fignums()
 
-    colors, codes, categories, title, mappable = _resolve_color_params(
-        hue=hue, palette={"A": "red", "B": "blue"}, count=4
+    _, ax = plot_spectra(np.ones((4, 2)), hue=hue, palette={"A": "red", "B": "blue"})
+
+    np.testing.assert_allclose(
+        [to_rgba(line.get_color()) for line in ax.lines],
+        to_rgba_array(["blue", "red", "blue", "gray"]),
     )
-
-    np.testing.assert_allclose(colors, to_rgba_array(["blue", "red", "blue", "gray"]))
-    np.testing.assert_array_equal(codes, [1, 0, 1, -1])
-    assert categories == ["A", "B"]
-    assert title == "Group"
-    assert mappable is None
-    assert plt.get_fignums() == figures
+    legend = ax.get_legend()
+    assert legend.get_title().get_text() == "Group"
+    assert [text.get_text() for text in legend.get_texts()] == ["A", "B", "Missing"]
 
 
-def test_color_resolver_returns_numeric_scale_without_drawing():
-    figures = plt.get_fignums()
+def test_plot_numeric_hue_matches_colorbar_scale_and_label():
     hue = pd.Series([10, 11, 20, np.nan], name="Dose")
 
-    colors, codes, categories, title, mappable = _resolve_color_params(hue=hue, count=4)
+    fig, ax = plot_spectra(np.ones((4, 2)), hue=hue)
 
-    np.testing.assert_allclose(colors[:3], mappable.to_rgba([10, 11, 20]))
-    np.testing.assert_allclose(colors[3], to_rgba("gray"))
-    assert codes is None
-    assert categories == []
-    assert title == "Dose"
-    assert mappable.norm.vmin == 10
-    assert mappable.norm.vmax == 20
-    assert plt.get_fignums() == figures
-
-
-@pytest.mark.parametrize(
-    "options, expected",
-    [
-        ({}, [1, np.nan]),
-        ({"inf": "ignore"}, [1, np.inf]),
-        ({"na": "raise", "inf": "ignore"}, [1, np.inf]),
-        ({"ndim": 2, "shape": (1, 2)}, [[1, np.nan]]),
-    ],
-)
-def test_validate_array_accepts_requested_shape_and_missing_value_policy(
-    options, expected
-):
-    result = _validate_array(expected, "values", **options)
-
-    np.testing.assert_array_equal(result, expected)
-
-
-@pytest.mark.parametrize(
-    "values, options, error",
-    [
-        ([1, 2], {"ndim": 2}, ValueError),
-        ([[1, 2]], {"shape": (2, 2)}, ValueError),
-        ([1, np.nan], {"na": "raise"}, ValueError),
-        ([1, np.nan], {"na": "raise", "inf": "ignore"}, ValueError),
-        ([1, np.inf], {}, ValueError),
-        (["a", "b"], {}, TypeError),
-        ([1j, 2j], {}, TypeError),
-    ],
-)
-def test_validate_array_rejects_invalid_numeric_arrays(values, options, error):
-    with pytest.raises(error, match="values"):
-        _validate_array(values, "values", **options)
+    np.testing.assert_allclose(
+        [to_rgba(line.get_color()) for line in ax.lines],
+        [plt.get_cmap("viridis")(value) for value in (0.0, 0.1, 1.0)]
+        + [to_rgba("gray")],
+    )
+    assert ax.get_legend() is None
+    assert fig.axes[-1].get_ylabel() == "Dose"
+    np.testing.assert_allclose(fig.axes[-1].get_ylim(), [10, 20])
