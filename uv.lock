@@ -1439,8 +1439,8 @@ wheels = [
 ]
 
 [[package]]
-name = "pyspc"
-version = "0.7.0"
+name = "pyperspec"
+version = "0.7.1"
 source = { editable = "." }
 dependencies = [
     { name = "matplotlib" },

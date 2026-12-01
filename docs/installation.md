@@ -4,15 +4,28 @@
 
 `pyperspec` requires Python 3.12 or higher and depends on the following packages:
 
-- `pandas >= 2.1.1`
+- `pandas >= 2.1.1, < 3.0.0`
 - `matplotlib >= 3.8.0`
 - `scipy >= 1.11.2`
 - `pybaselines >= 1.1.0`
-- `scikit-learn >= 1.6.1`
+
+## Install from PyPI
+
+```bash
+pip install pyperspec
+```
+
+For a uv project:
+
+```bash
+uv add pyperspec
+```
+
+The distribution name is `pyperspec`; the Python import name is `pyspc`.
 
 ## Install from GitHub
 
-Currently, `pyperspec` is only available from GitHub. You can install it using pip:
+To install directly from source:
 
 ```bash
 pip install git+https://github.com/r-hyperspec/pyperspec.git
@@ -29,7 +42,7 @@ pip install git+https://github.com/r-hyperspec/pyperspec.git@<commit_hash_or_tag
 Some features require optional dependencies:
 
 - Multidimensional tensor reshaping and reduction (`SpectraFrame.rearrange`, `SpectraFrame.reduce`):
-  install with `pip install einops`
+  install with `pip install "pyperspec[einops]"`
 
 ## Verify Installation
 

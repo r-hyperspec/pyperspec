@@ -1,10 +1,11 @@
 [project]
-name = "pyspc"
-version = "0.7.0"
+name = "pyperspec"
+version = "0.7.1"
 description = "Tools for Spectroscopy"
 readme = "README.md"
 requires-python = ">=3.12"
 license = "MIT"
+license-files = ["LICENSE"]
 authors = [
     { name = "Rustam Guliev", email = "glvrst@gmail.com" },
 ]
@@ -15,6 +16,12 @@ dependencies = [
     "scipy>=1.11.2",
     "pybaselines>=1.1.0",
 ]
+
+[project.urls]
+Homepage = "https://github.com/r-hyperspec/pyperspec"
+Documentation = "https://r-hyperspec.github.io/pyperspec/"
+Repository = "https://github.com/r-hyperspec/pyperspec"
+Issues = "https://github.com/r-hyperspec/pyperspec/issues"
 
 [project.optional-dependencies]
 einops = ["einops>=0.6.0"]
@@ -92,3 +99,6 @@ build-backend = "uv_build"
 
 [tool.uv.build-backend]
 module-root = ""
+module-name = "pyspc"
+source-exclude = ["**/*.bkp"]
+wheel-exclude = ["**/*.bkp"]
