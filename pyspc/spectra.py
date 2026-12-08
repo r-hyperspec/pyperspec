@@ -1216,6 +1216,12 @@ class SpectraFrame:
             new_spc = np.concatenate(spc_list, axis=0)
             new_data = pd.concat(data_list, axis=0, ignore_index=True)
 
+            # Restore categorical dtypes lost when rebuilding metadata from keys.
+            for name in groupby:
+                dtype = self.data[name].dtype
+                if name != "group_index" and isinstance(dtype, pd.CategoricalDtype):
+                    new_data[name] = new_data[name].astype(dtype)
+
         # If the applied function returns same number of wavelenghts
         # we assume that wavelengths are the same, e.g. baseline,
         # smoothing, etc.

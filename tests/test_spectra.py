@@ -844,6 +844,21 @@ class TestSpectraFrameApplyGroupBy:
         result = frame.apply(np.max, groupby=["B"])
         assert_spectraframe_equal(result, expected)
 
+    def test_mean_preserves_ordered_categories(self) -> None:
+        dtype = pd.CategoricalDtype(["T0", "T2", "T6", "T24"], ordered=True)
+        frame = SpectraFrame(
+            [[1, 2], [3, 4], [7, 8]],
+            data=pd.DataFrame(
+                {"timepoint": pd.Categorical(["T24", "T0", "T24"], dtype=dtype)}
+            ),
+        )
+
+        result = frame.mean(groupby="timepoint")
+
+        assert result.timepoint.dtype == dtype
+        assert result.timepoint.tolist() == ["T0", "T24"]
+        np.testing.assert_array_equal(result.spc, [[3, 4], [4, 5]])
+
     def test_scalar_by_multi_column(self):
         frame = self.sample_spectra_frame()
         expected = SpectraFrame(

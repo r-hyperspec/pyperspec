@@ -1440,7 +1440,7 @@ wheels = [
 
 [[package]]
 name = "pyperspec"
-version = "0.7.1"
+version = "0.7.2"
 source = { editable = "." }
 dependencies = [
     { name = "matplotlib" },
@@ -1478,7 +1478,7 @@ requires-dist = [
     { name = "einops", marker = "extra == 'einops'", specifier = ">=0.6.0" },
     { name = "matplotlib", specifier = ">=3.8.0" },
     { name = "pandas", specifier = ">=2.1.1,<3.0.0" },
-    { name = "pybaselines", specifier = ">=1.1.0" },
+    { name = "pybaselines", specifier = ">=1.2.0" },
     { name = "scipy", specifier = ">=1.11.2" },
 ]
 provides-extras = ["einops", "all"]
