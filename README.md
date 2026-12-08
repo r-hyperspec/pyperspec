@@ -88,7 +88,7 @@ sf_processed = (
 )
 
 # Select 3 random spectra and plot them colored by "date"
-sf.sample(3).plot(colors="date")
+sf.sample(3).plot(hue="date")
 
 # Export to wide pandas DataFrame
 sf.to_pandas()
